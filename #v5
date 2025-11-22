@@ -1,0 +1,76 @@
+import { google } from "googleapis";
+import express from "express";
+import bodyParser from "body-parser";
+
+const app = express();
+app.use(bodyParser.json());
+
+const auth = new google.auth.GoogleAuth({
+  credentials: JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT),
+  scopes: ["https://www.googleapis.com/auth/spreadsheets"],
+});
+
+const sheets = google.sheets({ version: "v4", auth });
+
+// Replace with your sheet ID
+const SHEET_ID = "1abcdefghijk123456789";
+
+app.post("/check_and_book_table", async (req, res) => {
+  const { date, time, guests } = req.body;
+
+  try {
+    // 1. Read sheet data
+    const response = await sheets.spreadsheets.values.get({
+      spreadsheetId: SHEET_ID,
+      range: "Bokningar!A2:D100",
+    });
+
+    const rows = response.data.values || [];
+
+    // Example: columns = [Date, Time, TableNumber, Status]
+    let availableTable = null;
+
+    for (let i = 0; i < rows.length; i++) {
+      const [rowDate, rowTime, tableNum, status] = rows[i];
+
+      if (
+        rowDate === date &&
+        rowTime === time &&
+        status === "ledig"
+      ) {
+        availableTable = { rowIndex: i + 2, tableNum };
+        break;
+      }
+    }
+
+    // No table found
+    if (!availableTable) {
+      return res.json({
+        success: false,
+        message: "Inga lediga bord för det valet.",
+      });
+    }
+
+    // 2. Update sheet to mark as booked
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: SHEET_ID,
+      range: `Bokningar!D${availableTable.rowIndex}`,
+      valueInputOption: "RAW",
+      requestBody: {
+        values: [["bokad"]],
+      },
+    });
+
+    return res.json({
+      success: true,
+      table: availableTable.tableNum,
+      message: `Bord ${availableTable.tableNum} är bokat.`,
+    });
+
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.listen(3000, () => console.log("API running on port 3000"));
